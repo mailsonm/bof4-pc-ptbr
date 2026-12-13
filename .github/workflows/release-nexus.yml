@@ -1,0 +1,391 @@
+# Automated build, GitHub Release attachment, and Nexus Mods upload workflow.
+#
+# Required GitHub Secret (Repository Settings -> Secrets and variables -> Actions -> Secrets):
+#   - NEXUSMODS_API_KEY: Personal API key from https://www.nexusmods.com/settings/api-keys
+#
+# Required GitHub Variables (Repository Settings -> Secrets and variables -> Actions -> Variables):
+#   - NEXUS_FILE_ID_TRANSLATION: File ID for Mod 10 (Translation Patcher) on Nexus Mods
+#   - NEXUS_MOD_ID_TRANSLATION:  (Optional, required if changelog is set) Mod ID for Mod 10 (e.g., 10)
+#   - NEXUS_FILE_ID_SAVE_EDITOR: File ID for Mod 11 (Save Editor) on Nexus Mods
+#   - NEXUS_MOD_ID_SAVE_EDITOR:  (Optional, required if changelog is set) Mod ID for Mod 11 (e.g., 11)
+#
+# Tag conventions for automatic GitHub Releases:
+#   - translation-v2.0.0 or v2.0.0  -> builds & uploads Translation Patcher (version: 2.0.0)
+#   - save-editor-v1.1.0            -> builds & uploads Save Editor (version: 1.1.0)
+
+name: Release & Upload to Nexus Mods
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Which mod to build and upload'
+        required: true
+        type: choice
+        default: 'translation'
+        options:
+          - translation
+          - save-editor
+          - both
+      version:
+        description: 'Version string for Nexus Mods (e.g., 2.0.0)'
+        required: true
+        type: string
+      changelog:
+        description: 'Changelog text (optional; requires NEXUS_MOD_ID_* variable)'
+        required: false
+        type: string
+        default: ''
+      archive_existing:
+        description: 'Archive the existing file version on Nexus Mods'
+        required: false
+        type: boolean
+        default: true
+      dry_run:
+        description: 'Build and package only (skip Nexus Mods upload)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      build_translation: ${{ steps.resolve.outputs.build_translation }}
+      build_save_editor: ${{ steps.resolve.outputs.build_save_editor }}
+      version: ${{ steps.resolve.outputs.version }}
+      changelog: ${{ steps.resolve.outputs.changelog }}
+      archive_existing: ${{ steps.resolve.outputs.archive_existing }}
+      dry_run: ${{ steps.resolve.outputs.dry_run }}
+    steps:
+      - name: Resolve release parameters
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TARGET: ${{ github.event.inputs.target }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          INPUT_CHANGELOG: ${{ github.event.inputs.changelog }}
+          INPUT_ARCHIVE: ${{ github.event.inputs.archive_existing }}
+          INPUT_DRY_RUN: ${{ github.event.inputs.dry_run }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_BODY: ${{ github.event.release.body }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            case "$INPUT_TARGET" in
+              translation)
+                build_translation="true"
+                build_save_editor="false"
+                ;;
+              save-editor)
+                build_translation="false"
+                build_save_editor="true"
+                ;;
+              both)
+                build_translation="true"
+                build_save_editor="true"
+                ;;
+              *)
+                echo "::error::Invalid target: $INPUT_TARGET"
+                exit 1
+                ;;
+            esac
+            version="$INPUT_VERSION"
+            changelog="$INPUT_CHANGELOG"
+            archive_existing="$INPUT_ARCHIVE"
+            dry_run="$INPUT_DRY_RUN"
+          else
+            case "$RELEASE_TAG" in
+              save-editor-v*)
+                build_translation="false"
+                build_save_editor="true"
+                version="${RELEASE_TAG#save-editor-v}"
+                ;;
+              translation-v*)
+                build_translation="true"
+                build_save_editor="false"
+                version="${RELEASE_TAG#translation-v}"
+                ;;
+              *)
+                build_translation="true"
+                build_save_editor="false"
+                version="${RELEASE_TAG#v}"
+                ;;
+            esac
+            changelog="$RELEASE_BODY"
+            archive_existing="true"
+            dry_run="false"
+          fi
+
+          {
+            echo "build_translation=$build_translation"
+            echo "build_save_editor=$build_save_editor"
+            echo "version=$version"
+            echo "archive_existing=$archive_existing"
+            echo "dry_run=$dry_run"
+          } >> "$GITHUB_OUTPUT"
+
+          EOF_MARKER="EOF_$(openssl rand -hex 12)"
+          {
+            echo "changelog<<$EOF_MARKER"
+            printf '%s\n' "$changelog"
+            echo "$EOF_MARKER"
+          } >> "$GITHUB_OUTPUT"
+
+  build-linux:
+    runs-on: ubuntu-latest
+    needs: prepare
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyinstaller
+
+      - name: Run Tests
+        run: |
+          python -m unittest discover -s save_editor/tests -v
+          python -m unittest discover -s patcher -v
+
+      - name: Build Patcher (Linux)
+        if: needs.prepare.outputs.build_translation == 'true'
+        run: |
+          cd patcher
+          pyinstaller --noconfirm --clean --onefile --windowed \
+            --name "BreathOfFireIV_PTBR_Patcher-Linux" \
+            --add-data "translation_v2.pkg:." \
+            gui_patcher.py
+
+      - name: Upload Patcher Linux artifact
+        if: needs.prepare.outputs.build_translation == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: patcher-linux
+          path: patcher/dist/BreathOfFireIV_PTBR_Patcher-Linux
+
+      - name: Build Save Editor (Linux)
+        if: needs.prepare.outputs.build_save_editor == 'true'
+        run: |
+          cd save_editor
+          pyinstaller --noconfirm --clean --onefile --windowed \
+            --name "BreathOfFireIVSaveEditor-Linux" \
+            run_gui.py
+
+      - name: Upload Save Editor Linux artifact
+        if: needs.prepare.outputs.build_save_editor == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: save-editor-linux
+          path: save_editor/dist/BreathOfFireIVSaveEditor-Linux
+
+  build-windows:
+    runs-on: windows-latest
+    needs: prepare
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyinstaller
+
+      - name: Run Tests
+        run: |
+          python -m unittest discover -s save_editor/tests -v
+          python -m unittest discover -s patcher -v
+
+      - name: Build Patcher (Windows)
+        if: needs.prepare.outputs.build_translation == 'true'
+        run: |
+          cd patcher
+          pyinstaller --noconfirm --clean --onefile --windowed `
+            --name "BreathOfFireIV_PTBR_Patcher" `
+            --add-data "translation_v2.pkg;." `
+            gui_patcher.py
+
+      - name: Upload Patcher Windows artifact
+        if: needs.prepare.outputs.build_translation == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: patcher-windows
+          path: patcher/dist/BreathOfFireIV_PTBR_Patcher.exe
+
+      - name: Build Save Editor (Windows)
+        if: needs.prepare.outputs.build_save_editor == 'true'
+        run: |
+          cd save_editor
+          pyinstaller --noconfirm --clean --onefile --windowed `
+            --name "BreathOfFireIVSaveEditor" `
+            run_gui.py
+
+      - name: Upload Save Editor Windows artifact
+        if: needs.prepare.outputs.build_save_editor == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: save-editor-windows
+          path: save_editor/dist/BreathOfFireIVSaveEditor.exe
+
+  package-and-upload:
+    runs-on: ubuntu-latest
+    needs: [prepare, build-linux, build-windows]
+    steps:
+      - uses: actions/checkout@v4
+
+      # --- Translation Patcher (Mod 10) ---
+      - name: Download Translation Patcher (Windows)
+        if: needs.prepare.outputs.build_translation == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: patcher-windows
+          path: staging/translation
+
+      - name: Download Translation Patcher (Linux)
+        if: needs.prepare.outputs.build_translation == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: patcher-linux
+          path: staging/translation
+
+      - name: Package Translation Patcher ZIP
+        if: needs.prepare.outputs.build_translation == 'true'
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          mkdir -p dist
+          chmod +x staging/translation/BreathOfFireIV_PTBR_Patcher-Linux
+          cp README.md staging/translation/README.md
+          (cd staging/translation && zip -r "../../dist/Breath_of_Fire_IV_PTBR_Patcher_v${VERSION}.zip" .)
+
+      - name: Upload Translation ZIP artifact
+        if: needs.prepare.outputs.build_translation == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: translation-package-zip
+          path: dist/Breath_of_Fire_IV_PTBR_Patcher_v${{ needs.prepare.outputs.version }}.zip
+
+      - name: Attach Translation ZIP to GitHub Release
+        if: needs.prepare.outputs.build_translation == 'true' && github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          gh release upload "$RELEASE_TAG" "dist/Breath_of_Fire_IV_PTBR_Patcher_v${VERSION}.zip" --clobber
+
+      - name: Pre-flight check for Translation upload
+        if: needs.prepare.outputs.build_translation == 'true' && needs.prepare.outputs.dry_run != 'true'
+        env:
+          NEXUS_API_KEY: ${{ secrets.NEXUSMODS_API_KEY }}
+          NEXUS_FILE_ID: ${{ vars.NEXUS_FILE_ID_TRANSLATION }}
+        run: |
+          if [ -z "$NEXUS_API_KEY" ]; then
+            echo "::error::Missing secret NEXUSMODS_API_KEY. Add it in Repository Settings -> Secrets and variables -> Actions -> Secrets."
+            exit 1
+          fi
+          if [ -z "$NEXUS_FILE_ID" ]; then
+            echo "::error::Missing variable NEXUS_FILE_ID_TRANSLATION. Add it in Repository Settings -> Secrets and variables -> Actions -> Variables."
+            exit 1
+          fi
+
+      - name: Upload Translation Patcher to Nexus Mods
+        if: needs.prepare.outputs.build_translation == 'true' && needs.prepare.outputs.dry_run != 'true'
+        uses: Nexus-Mods/upload-action@v1.0.0-beta.11
+        with:
+          api_key: ${{ secrets.NEXUSMODS_API_KEY }}
+          file_id: ${{ vars.NEXUS_FILE_ID_TRANSLATION }}
+          filename: dist/Breath_of_Fire_IV_PTBR_Patcher_v${{ needs.prepare.outputs.version }}.zip
+          version: ${{ needs.prepare.outputs.version }}
+          display_name: Breath of Fire IV PT-BR Patcher v${{ needs.prepare.outputs.version }}
+          description: Native PT-BR translation patcher for Breath of Fire IV PC (Windows & Linux/Steam Deck).
+          category: main
+          archive_existing_version: ${{ needs.prepare.outputs.archive_existing }}
+          update_mod_version: 'true'
+          mod_id: ${{ vars.NEXUS_MOD_ID_TRANSLATION }}
+          changelog: ${{ vars.NEXUS_MOD_ID_TRANSLATION != '' && needs.prepare.outputs.changelog || '' }}
+
+      # --- Save Editor (Mod 11) ---
+      - name: Download Save Editor (Windows)
+        if: needs.prepare.outputs.build_save_editor == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: save-editor-windows
+          path: staging/save-editor
+
+      - name: Download Save Editor (Linux)
+        if: needs.prepare.outputs.build_save_editor == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: save-editor-linux
+          path: staging/save-editor
+
+      - name: Package Save Editor ZIP
+        if: needs.prepare.outputs.build_save_editor == 'true'
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          mkdir -p dist
+          chmod +x staging/save-editor/BreathOfFireIVSaveEditor-Linux
+          cp README.md staging/save-editor/README.md
+          (cd staging/save-editor && zip -r "../../dist/Breath_of_Fire_IV_Save_Editor_v${VERSION}.zip" .)
+
+      - name: Upload Save Editor ZIP artifact
+        if: needs.prepare.outputs.build_save_editor == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: save-editor-package-zip
+          path: dist/Breath_of_Fire_IV_Save_Editor_v${{ needs.prepare.outputs.version }}.zip
+
+      - name: Attach Save Editor ZIP to GitHub Release
+        if: needs.prepare.outputs.build_save_editor == 'true' && github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          gh release upload "$RELEASE_TAG" "dist/Breath_of_Fire_IV_Save_Editor_v${VERSION}.zip" --clobber
+
+      - name: Pre-flight check for Save Editor upload
+        if: needs.prepare.outputs.build_save_editor == 'true' && needs.prepare.outputs.dry_run != 'true'
+        env:
+          NEXUS_API_KEY: ${{ secrets.NEXUSMODS_API_KEY }}
+          NEXUS_FILE_ID: ${{ vars.NEXUS_FILE_ID_SAVE_EDITOR }}
+        run: |
+          if [ -z "$NEXUS_API_KEY" ]; then
+            echo "::error::Missing secret NEXUSMODS_API_KEY. Add it in Repository Settings -> Secrets and variables -> Actions -> Secrets."
+            exit 1
+          fi
+          if [ -z "$NEXUS_FILE_ID" ]; then
+            echo "::error::Missing variable NEXUS_FILE_ID_SAVE_EDITOR. Add it in Repository Settings -> Secrets and variables -> Actions -> Variables."
+            exit 1
+          fi
+
+      - name: Upload Save Editor to Nexus Mods
+        if: needs.prepare.outputs.build_save_editor == 'true' && needs.prepare.outputs.dry_run != 'true'
+        uses: Nexus-Mods/upload-action@v1.0.0-beta.11
+        with:
+          api_key: ${{ secrets.NEXUSMODS_API_KEY }}
+          file_id: ${{ vars.NEXUS_FILE_ID_SAVE_EDITOR }}
+          filename: dist/Breath_of_Fire_IV_Save_Editor_v${{ needs.prepare.outputs.version }}.zip
+          version: ${{ needs.prepare.outputs.version }}
+          display_name: Breath of Fire IV Save Editor v${{ needs.prepare.outputs.version }}
+          description: Standalone Save Editor for Breath of Fire IV PC (Windows & Linux/Steam Deck).
+          category: main
+          archive_existing_version: ${{ needs.prepare.outputs.archive_existing }}
+          update_mod_version: 'true'
+          mod_id: ${{ vars.NEXUS_MOD_ID_SAVE_EDITOR }}
+          changelog: ${{ vars.NEXUS_MOD_ID_SAVE_EDITOR != '' && needs.prepare.outputs.changelog || '' }}
