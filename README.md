@@ -21,7 +21,7 @@ This section provides complete build instructions and transparency information f
   - Distributed binary: `BreathOfFireIVSaveEditor.exe` (Windows) / `BreathOfFireIVSaveEditor-Linux` (Linux/Steam Deck)
   - Source code: [`save_editor/`](save_editor/)
 
-Both utilities are written in pure Python 3 with standard Tkinter UI and compiled into single-file standalone binaries using **PyInstaller**. Any antivirus warnings are generic heuristic false-positives triggered by standard PyInstaller unpacking bootloaders.
+Both utilities are written in pure Python 3 (Tkinter UI for the Translation Patcher; PyQt6 UI for the Save Editor) and compiled into standalone `--onedir` folders using **PyInstaller** (avoiding `--onefile` self-extracting bootloaders to reduce heuristic antivirus false-positives).
 
 ---
 
@@ -31,10 +31,10 @@ The binaries distributed on Nexus Mods are 100% reproducible directly from this 
 
 ### 1. Prerequisites
 - Python 3.10 or newer (tested on 3.10, 3.11, 3.12, and 3.14)
-- Install PyInstaller:
+- Install PyInstaller and PyQt6:
   ```bash
   pip install --upgrade pip
-  pip install pyinstaller
+  pip install pyinstaller PyQt6
   ```
 
 ---
@@ -48,7 +48,7 @@ cd patcher
 
 #### On Windows:
 ```cmd
-pyinstaller --noconfirm --clean --onefile --windowed ^
+pyinstaller --noconfirm --clean --onedir --windowed ^
   --name "BreathOfFireIV_PTBR_Patcher" ^
   --add-data "translation_v2.pkg;." ^
   gui_patcher.py
@@ -56,13 +56,13 @@ pyinstaller --noconfirm --clean --onefile --windowed ^
 
 #### On Linux / Steam Deck:
 ```bash
-pyinstaller --noconfirm --clean --onefile --windowed \
+pyinstaller --noconfirm --clean --onedir --windowed \
   --name "BreathOfFireIV_PTBR_Patcher-Linux" \
   --add-data "translation_v2.pkg:." \
   gui_patcher.py
 ```
 
-The resulting executable is generated in `patcher/dist/`.
+The resulting standalone folder is generated in `patcher/dist/`.
 
 ---
 
@@ -75,19 +75,19 @@ cd save_editor
 
 #### On Windows:
 ```cmd
-pyinstaller --noconfirm --clean --onefile --windowed ^
+pyinstaller --noconfirm --clean --onedir --windowed ^
   --name "BreathOfFireIVSaveEditor" ^
   run_gui.py
 ```
 
 #### On Linux / Steam Deck:
 ```bash
-pyinstaller --noconfirm --clean --onefile --windowed \
+pyinstaller --noconfirm --clean --onedir --windowed \
   --name "BreathOfFireIVSaveEditor-Linux" \
   run_gui.py
 ```
 
-The resulting executable is generated in `save_editor/dist/`.
+The resulting standalone folder is generated in `save_editor/dist/`.
 
 ---
 

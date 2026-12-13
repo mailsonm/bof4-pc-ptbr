@@ -150,7 +150,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pyinstaller
+          pip install pyinstaller PyQt6
 
       - name: Run Tests
         run: |
@@ -161,7 +161,7 @@ jobs:
         if: needs.prepare.outputs.build_translation == 'true'
         run: |
           cd patcher
-          pyinstaller --noconfirm --clean --onefile --windowed \
+          pyinstaller --noconfirm --clean --onedir --windowed \
             --name "BreathOfFireIV_PTBR_Patcher-Linux" \
             --add-data "translation_v2.pkg:." \
             gui_patcher.py
@@ -177,7 +177,7 @@ jobs:
         if: needs.prepare.outputs.build_save_editor == 'true'
         run: |
           cd save_editor
-          pyinstaller --noconfirm --clean --onefile --windowed \
+          pyinstaller --noconfirm --clean --onedir --windowed \
             --name "BreathOfFireIVSaveEditor-Linux" \
             run_gui.py
 
@@ -202,7 +202,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pyinstaller
+          pip install pyinstaller PyQt6
 
       - name: Run Tests
         run: |
@@ -213,7 +213,7 @@ jobs:
         if: needs.prepare.outputs.build_translation == 'true'
         run: |
           cd patcher
-          pyinstaller --noconfirm --clean --onefile --windowed `
+          pyinstaller --noconfirm --clean --onedir --windowed `
             --name "BreathOfFireIV_PTBR_Patcher" `
             --add-data "translation_v2.pkg;." `
             gui_patcher.py
@@ -223,13 +223,13 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: patcher-windows
-          path: patcher/dist/BreathOfFireIV_PTBR_Patcher.exe
+          path: patcher/dist/BreathOfFireIV_PTBR_Patcher
 
       - name: Build Save Editor (Windows)
         if: needs.prepare.outputs.build_save_editor == 'true'
         run: |
           cd save_editor
-          pyinstaller --noconfirm --clean --onefile --windowed `
+          pyinstaller --noconfirm --clean --onedir --windowed `
             --name "BreathOfFireIVSaveEditor" `
             run_gui.py
 
@@ -238,7 +238,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: save-editor-windows
-          path: save_editor/dist/BreathOfFireIVSaveEditor.exe
+          path: save_editor/dist/BreathOfFireIVSaveEditor
 
   package-and-upload:
     runs-on: ubuntu-latest
@@ -252,14 +252,14 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: patcher-windows
-          path: staging/translation
+          path: staging/translation/BreathOfFireIV_PTBR_Patcher-Windows
 
       - name: Download Translation Patcher (Linux)
         if: needs.prepare.outputs.build_translation == 'true'
         uses: actions/download-artifact@v4
         with:
           name: patcher-linux
-          path: staging/translation
+          path: staging/translation/BreathOfFireIV_PTBR_Patcher-Linux
 
       - name: Package Translation Patcher ZIP
         if: needs.prepare.outputs.build_translation == 'true'
@@ -267,7 +267,9 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           mkdir -p dist
-          chmod +x staging/translation/BreathOfFireIV_PTBR_Patcher-Linux
+          test -f staging/translation/BreathOfFireIV_PTBR_Patcher-Windows/BreathOfFireIV_PTBR_Patcher.exe
+          test -f staging/translation/BreathOfFireIV_PTBR_Patcher-Linux/BreathOfFireIV_PTBR_Patcher-Linux
+          chmod +x staging/translation/BreathOfFireIV_PTBR_Patcher-Linux/BreathOfFireIV_PTBR_Patcher-Linux
           cp README.md staging/translation/README.md
           (cd staging/translation && zip -r "../../dist/Breath_of_Fire_IV_PTBR_Patcher_v${VERSION}.zip" .)
 
@@ -324,14 +326,14 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: save-editor-windows
-          path: staging/save-editor
+          path: staging/save-editor/BreathOfFireIVSaveEditor-Windows
 
       - name: Download Save Editor (Linux)
         if: needs.prepare.outputs.build_save_editor == 'true'
         uses: actions/download-artifact@v4
         with:
           name: save-editor-linux
-          path: staging/save-editor
+          path: staging/save-editor/BreathOfFireIVSaveEditor-Linux
 
       - name: Package Save Editor ZIP
         if: needs.prepare.outputs.build_save_editor == 'true'
@@ -339,7 +341,9 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           mkdir -p dist
-          chmod +x staging/save-editor/BreathOfFireIVSaveEditor-Linux
+          test -f staging/save-editor/BreathOfFireIVSaveEditor-Windows/BreathOfFireIVSaveEditor.exe
+          test -f staging/save-editor/BreathOfFireIVSaveEditor-Linux/BreathOfFireIVSaveEditor-Linux
+          chmod +x staging/save-editor/BreathOfFireIVSaveEditor-Linux/BreathOfFireIVSaveEditor-Linux
           cp README.md staging/save-editor/README.md
           (cd staging/save-editor && zip -r "../../dist/Breath_of_Fire_IV_Save_Editor_v${VERSION}.zip" .)
 
